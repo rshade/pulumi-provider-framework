@@ -333,13 +333,7 @@ func (p *Provider) Invoke(ctx context.Context, req *pulumirpc.InvokeRequest) (*p
 	}
 
 	if !slices.Contains(validStatusCodesForInvokes, httpResp.StatusCode) {
-		body, err := io.ReadAll(httpResp.Body)
-		if err != nil {
-			return nil, errors.Wrap(err, "http request failed and the error response could not be read")
-		}
-
-		httpResp.Body.Close()
-		return nil, errors.Errorf("http request failed (status: %s): %s", httpResp.Status, string(body))
+		return nil, failedResponseError(httpResp)
 	}
 
 	defer httpResp.Body.Close()
@@ -672,13 +666,7 @@ func (p *Provider) Create(ctx context.Context, req *pulumirpc.CreateRequest) (*p
 	}
 
 	if !slices.Contains(validStatusCodesForCreate, httpResp.StatusCode) {
-		body, err := io.ReadAll(httpResp.Body)
-		if err != nil {
-			return nil, errors.Wrap(err, "http request failed and the error response could not be read")
-		}
-
-		httpResp.Body.Close()
-		return nil, errors.Errorf("http request failed (status: %s): %s", httpResp.Status, string(body))
+		return nil, failedResponseError(httpResp)
 	}
 
 	if httpResp.StatusCode == http.StatusNoContent {
@@ -815,13 +803,7 @@ func (p *Provider) Read(ctx context.Context, req *pulumirpc.ReadRequest) (*pulum
 	}
 
 	if httpResp.StatusCode != http.StatusOK {
-		body, err := io.ReadAll(httpResp.Body)
-		if err != nil {
-			return nil, errors.Wrap(err, "http request failed and the error response could not be read")
-		}
-
-		httpResp.Body.Close()
-		return nil, errors.Errorf("http request failed (status: %s): %s", httpResp.Status, string(body))
+		return nil, failedResponseError(httpResp)
 	}
 
 	body, err := io.ReadAll(httpResp.Body)
@@ -1086,7 +1068,7 @@ func (p *Provider) Update(ctx context.Context, req *pulumirpc.UpdateRequest) (*p
 	}
 
 	if !slices.Contains(validStatusCodesForUpdate, httpResp.StatusCode) {
-		return nil, errors.Errorf("http request failed: %v. expected one of %v but got %d", err, validStatusCodesForUpdate, httpResp.StatusCode)
+		return nil, failedResponseError(httpResp)
 	}
 
 	body, err := io.ReadAll(httpResp.Body)
@@ -1211,11 +1193,10 @@ func (p *Provider) Delete(ctx context.Context, req *pulumirpc.DeleteRequest) (*p
 		return nil, errors.Wrap(err, "executing http request")
 	}
 
-	defer httpResp.Body.Close()
-
 	if !slices.Contains(validStatusCodesForDelete, httpResp.StatusCode) {
-		return nil, errors.Errorf("http request failed: %v. expected one of %v but got %d", err, validStatusCodesForDelete, httpResp.StatusCode)
+		return nil, failedResponseError(httpResp)
 	}
+	defer httpResp.Body.Close()
 
 	postDeleteErr := p.providerCallback.OnPostDelete(ctx, req)
 	if postDeleteErr != nil {

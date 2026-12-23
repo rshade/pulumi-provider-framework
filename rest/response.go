@@ -1,7 +1,10 @@
 package rest
 
 import (
+	"io"
 	"net/http"
+
+	"github.com/pkg/errors"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/common/util/logging"
 )
@@ -12,6 +15,19 @@ var (
 	validStatusCodesForInvokes = []int{http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent}
 	validStatusCodesForUpdate  = []int{http.StatusOK, http.StatusAccepted, http.StatusNoContent}
 )
+
+// failedResponseError returns an error with the status and the body of an
+// unsuccessful response, and closes the body.
+func failedResponseError(httpResp *http.Response) error {
+	defer httpResp.Body.Close()
+
+	body, err := io.ReadAll(httpResp.Body)
+	if err != nil {
+		return errors.Wrapf(err, "http request failed (status: %s) and the error response could not be read", httpResp.Status)
+	}
+
+	return errors.Errorf("http request failed (status: %s): %s", httpResp.Status, string(body))
+}
 
 // tryPluckingProp does a shallow search for a prop in a map.
 // In other words, this only looks for the prop in top-level
