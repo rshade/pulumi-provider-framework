@@ -869,6 +869,8 @@ func (p *Provider) Read(ctx context.Context, req *pulumirpc.ReadRequest) (*pulum
 		var inputsMappable = inputs.Mappable()
 		p.TransformBody(ctx, inputsMappable, p.metadata.APIToSDKNameMap)
 		inputs = resource.NewPropertyMapFromMap(inputsMappable)
+
+		p.addPathParamInputs(inputs, currentState, slices.Concat(pathItem.Parameters, operation.Parameters))
 	} else {
 		// Take the values from outputs and apply them to the inputs
 		// so that the checkpoint is in-sync with the state in the

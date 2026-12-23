@@ -12,8 +12,18 @@ import (
 // FilterReadOnlyProperties recursively removes properties from the inputs map
 // that are marked as read-only in the OpenAPI doc.
 func FilterReadOnlyProperties(ctx context.Context, doc openapi3.Schema, inputs resource.PropertyMap, discriminatedValue *string) {
+	schema := &doc
+	if doc.Properties == nil && doc.Discriminator != nil && discriminatedValue != nil {
+		mapping := doc.Discriminator.Mapping[*discriminatedValue]
+		for _, variant := range doc.OneOf {
+			if variant.Ref == mapping.Ref {
+				schema = variant.Value
+				break
+			}
+		}
+	}
+
 	for k, v := range inputs {
-		var propSchema *openapi3.SchemaRef
 		propKey := string(k)
 
 		logging.V(3).Infof("FilterReadOnlyProperties: checking if %s is a read-only property", k)
@@ -26,47 +36,56 @@ func FilterReadOnlyProperties(ctx context.Context, doc openapi3.Schema, inputs r
 			continue
 		}
 
-		switch {
-		case doc.Properties != nil:
-			propSchema = doc.Properties[propKey]
-			if propSchema != nil && propSchema.Value.Discriminator != nil {
-				dv := inputs[resource.PropertyKey(propSchema.Value.Discriminator.PropertyName)].StringValue()
-				FilterReadOnlyProperties(ctx, *propSchema.Value, v.ObjectValue(), &dv)
-			}
-		case doc.Discriminator != nil:
-			mappingRefName := doc.Discriminator.Mapping[*discriminatedValue]
-			for _, schema := range doc.OneOf {
-				if schema.Ref != mappingRefName.Ref {
+		propSchema := findProperty(*schema, propKey)
+		recurse := schema != &doc
+		if propSchema == nil {
+			additional := schema.AdditionalProperties
+			switch {
+			case additional.Schema != nil:
+				propSchema = additional.Schema
+				recurse = true
+			case additional.Has != nil:
+				if *additional.Has {
 					continue
 				}
-
-				switch {
-				case schema.Value.Properties != nil:
-					propSchema = schema.Value.Properties[propKey]
-				case schema.Value.AllOf != nil:
-					for _, schemaRef := range schema.Value.AllOf {
-						if schemaRef.Value.Properties == nil {
-							continue
-						}
-
-						var found bool
-						propSchema, found = schemaRef.Value.Properties[propKey]
-						if found {
-							if v.IsObject() {
-								FilterReadOnlyProperties(ctx, *propSchema.Value, v.ObjectValue(), nil)
-							}
-							break
-						}
-					}
+			case schema.Properties == nil && schema.Discriminator == nil && schema.AllOf == nil:
+				if !schema.ReadOnly {
+					continue
 				}
 			}
-		default:
-			propSchema = doc.NewRef()
 		}
 
-		if !v.IsObject() && (propSchema == nil || propSchema.Value.ReadOnly) {
+		if propSchema == nil || propSchema.Value.ReadOnly {
 			logging.V(3).Infof("FilterReadOnlyProperties: deleting %s", k)
 			delete(inputs, k)
+			continue
+		}
+
+		if v.IsObject() && (recurse || propSchema.Value.Discriminator != nil) {
+			var dv *string
+			if d := propSchema.Value.Discriminator; d != nil {
+				if value := inputs[resource.PropertyKey(d.PropertyName)]; value.IsString() {
+					name := value.StringValue()
+					dv = &name
+				}
+			}
+			FilterReadOnlyProperties(ctx, *propSchema.Value, v.ObjectValue(), dv)
 		}
 	}
+}
+
+// findProperty returns the schema of a property declared directly in
+// schema or in one of the schemas it is composed of, or nil.
+func findProperty(schema openapi3.Schema, name string) *openapi3.SchemaRef {
+	if prop, ok := schema.Properties[name]; ok {
+		return prop
+	}
+
+	for _, part := range schema.AllOf {
+		if prop := findProperty(*part.Value, name); prop != nil {
+			return prop
+		}
+	}
+
+	return nil
 }

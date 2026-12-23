@@ -533,6 +533,28 @@ func (p *Provider) mapImportIDToPathParams(id, httpEndpointPath string) (map[str
 	return pathParamsMap, nil
 }
 
+// addPathParamInputs copies the values of path params from currentState
+// to inputs. API responses usually don't include them, but they are
+// inputs of the resource, so leaving them out of an imported resource
+// would show them as changes that require a replacement.
+func (p *Provider) addPathParamInputs(inputs, currentState resource.PropertyMap, params openapi3.Parameters) {
+	for _, param := range params {
+		if param.Value.In != openapi3.ParameterInPath {
+			continue
+		}
+
+		// The id in the state is the resource's own, which is never an input.
+		key := resource.PropertyKey(getOrKey(p.metadata.PathParamNameMap, param.Value.Name))
+		if key == "id" {
+			continue
+		}
+
+		if v, ok := currentState[key]; ok {
+			inputs[key] = v
+		}
+	}
+}
+
 // additionsArePathParams returns true in the special case where
 // there are only additions and those additions are only for
 // path params. This is likely due to the resource being imported
